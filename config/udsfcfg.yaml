@@ -1,0 +1,11 @@
+info:
+  version: "1.0.0"
+  description: "UDSF local configuration"
+configuration:
+  sbi:
+    scheme: http
+    bindingIPv4: "127.0.0.1"
+    port: 8000
+logger:
+  enable: true
+  level: info
