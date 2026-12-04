@@ -46,10 +46,10 @@ func TestRecordOverH2C(t *testing.T) {
 
 	request(t, client, http.MethodPut, path, contentType, body[:len(body)-12], nil, 400)
 	request(t, client, http.MethodPut, path, "application/json", body, nil, 415)
-	request(t, client, http.MethodPut, path, emptyType, empty, http.Header{"If-Match": {"*"}}, 400)
-	request(t, client, http.MethodDelete, path+"?get-previous=true", "", nil, nil, 400)
+	request(t, client, http.MethodPut, path, emptyType, empty, http.Header{"If-Match": {"\"stale\""}}, 412)
+	request(t, client, http.MethodDelete, path+"?get-previous=invalid", "", nil, nil, 400)
 	request(t, client, http.MethodPut, path, emptyType,
-		bytes.Replace(empty, []byte("{}"), []byte(`{"ttl":"2030-01-01T00:00:00Z"}`), 1), nil, 400)
+		bytes.Replace(empty, []byte("{}"), []byte(`{"ttl":"invalid"}`), 1), nil, 400)
 	request(t, client, http.MethodPut, path, contentType, bytes.Repeat([]byte("x"), maxRecordBody+1), nil, 413)
 	checkRecord(t, request(t, client, http.MethodGet, path, "", nil, nil, 200), sample)
 
@@ -83,18 +83,80 @@ func TestSupportedFeaturesOverH2C(t *testing.T) {
 	for _, query := range []string{"supported-features=", "supported-features=0x1", "supported-features=1&supported-features=2"} {
 		request(t, client, http.MethodDelete, path+"?"+query, "", nil, nil, 400)
 	}
-	checkRecord(t, request(t, client, http.MethodGet, path, "", nil, nil, 200), record)
-	request(t, client, http.MethodDelete, path+"?supported-features=a", "", nil, nil, 204)
+	checkRecord(t, request(t, client, http.MethodDelete, path+"?supported-features=a&get-previous=true", "", nil, nil, 200), record)
+}
+
+func TestGetPreviousOverH2C(t *testing.T) {
+	client, base := startSBI(t)
+	path := base + "/nudsf-dr/v1/lab/amf/records/previous"
+	withPrevious := path + "?get-previous=true"
+	old := udsfcontext.Record{
+		Blocks: []udsfcontext.Block{{ID: "context", ContentType: "application/octet-stream", Value: []byte("old")}},
+	}
+	body, mediaType, err := encodeRecord(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := udsfcontext.Record{}
+	next, nextType, err := encodeRecord(replacement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkRecord(t, request(t, client, http.MethodPut, withPrevious, mediaType, body, nil, 201), old)
+	checkRecord(t, request(t, client, http.MethodPut, withPrevious, nextType, next, nil, 200), old)
+	checkRecord(t, request(t, client, http.MethodGet, path, "", nil, nil, 200), replacement)
+	request(t, client, http.MethodPut, path+"?get-previous=false", mediaType, body, nil, 204)
+	request(t, client, http.MethodGet, withPrevious, "", nil, nil, 400)
+	request(t, client, http.MethodDelete, withPrevious+"&get-previous=false", "", nil, nil, 400)
+	checkRecord(t, request(t, client, http.MethodDelete, withPrevious, "", nil, nil, 200), old)
+	request(t, client, http.MethodDelete, withPrevious, "", nil, nil, 404)
+}
+
+func TestConditionalRecordOverH2C(t *testing.T) {
+	client, base := startSBI(t)
+	path := base + "/nudsf-dr/v1/lab/amf/records/conditions"
+	record := udsfcontext.Record{}
+	body, mediaType, err := encodeRecord(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request(t, client, http.MethodPut, path, mediaType, body, http.Header{"If-None-Match": {"*"}}, 201)
+	original := request(t, client, http.MethodGet, path, "", nil, nil, 200)
+	tag := original.Header.Get("ETag")
+	modifiedAt := original.Header.Get("Last-Modified")
+	if tag == "" || modifiedAt == "" {
+		t.Fatal("missing record validators")
+	}
+	const getPrevious = "?get-previous=true"
+	conflict := request(t, client, http.MethodPut, path+getPrevious, mediaType, body, http.Header{"If-None-Match": {"*"}}, 412)
+	checkRecord(t, conflict, record)
+	request(t, client, http.MethodGet, path, "", nil, http.Header{"If-None-Match": {"W/" + tag}}, 304)
+	request(t, client, http.MethodGet, path, "", nil, http.Header{"If-Modified-Since": {modifiedAt}}, 304)
+	current := request(t, client, http.MethodGet, path, "", nil, http.Header{"If-None-Match": {"\"different\""}, "If-Modified-Since": {modifiedAt}}, 200)
+	if current.Header.Get("ETag") != tag || current.Header.Get("Content-Type") != original.Header.Get("Content-Type") {
+		t.Fatal("failed write changed record validators or representation")
+	}
+	request(t, client, http.MethodDelete, path, "", nil, http.Header{"If-Match": {"W/" + tag}}, 412)
+	request(t, client, http.MethodPut, path, mediaType, body, http.Header{"If-Match": {tag}}, 204)
+	request(t, client, http.MethodDelete, path, "", nil, http.Header{"If-Match": {tag}}, 412)
+	request(t, client, http.MethodDelete, path, "", nil, http.Header{"If-Match": {"*"}}, 204)
 }
 
 func startSBI(t *testing.T) (*http.Client, string) {
+	t.Helper()
+	return startSBIWithExpiry(t, ExpiryPolicy{})
+}
+
+func startSBIWithExpiry(t *testing.T, policy ExpiryPolicy) (*http.Client, string) {
 	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	server := NewServer(listener.Addr().String(), processor.New(udsfcontext.NewStore()), slog.New(slog.DiscardHandler))
+	log := slog.New(slog.DiscardHandler)
+	store := udsfcontext.NewExpiringStore(NewExpiryNotifier(log))
+	server := NewServer(listener.Addr().String(), processor.New(store), log, policy)
 	finished := make(chan error, 1)
 	go func() { finished <- server.serve(ctx, listener) }()
 	protocols := new(http.Protocols)
@@ -103,6 +165,7 @@ func startSBI(t *testing.T) (*http.Client, string) {
 	t.Cleanup(func() {
 		transport.CloseIdleConnections()
 		stop()
+		defer store.Close()
 		if err := <-finished; err != nil {
 			t.Errorf("server shutdown: %v", err)
 		}
@@ -111,6 +174,12 @@ func startSBI(t *testing.T) (*http.Client, string) {
 }
 
 func TestConcurrentPutOverH2C(t *testing.T) {
+	t.Run("unconditional", func(t *testing.T) { testConcurrentPut(t, false, 204) })
+	t.Run("create only", func(t *testing.T) { testConcurrentPut(t, true, 412) })
+}
+
+func testConcurrentPut(t *testing.T, createOnly bool, secondStatus int) {
+	t.Helper()
 	client, base := startSBI(t)
 	path := base + "/nudsf-dr/v1/lab/amf/records/concurrent"
 	type result struct {
@@ -131,6 +200,9 @@ func TestConcurrentPutOverH2C(t *testing.T) {
 			t.Fatal(err)
 		}
 		req.Header.Set("Content-Type", contentType)
+		if createOnly {
+			req.Header.Set("If-None-Match", "*")
+		}
 		go func() {
 			<-start
 			response, err := client.Do(req)
@@ -152,7 +224,7 @@ func TestConcurrentPutOverH2C(t *testing.T) {
 		}
 		counts[got.status]++
 	}
-	if counts[http.StatusCreated] != 1 || counts[http.StatusNoContent] != 1 {
+	if counts[http.StatusCreated] != 1 || counts[secondStatus] != 1 {
 		t.Fatalf("concurrent PUT statuses: %v", counts)
 	}
 	response := request(t, client, http.MethodGet, path, "", nil, nil, 200)
@@ -186,7 +258,7 @@ func request(t *testing.T, client *http.Client, method, path, contentType string
 		details, _ := io.ReadAll(response.Body)
 		t.Fatalf("%s %s returned %s %d, want HTTP/2 %d: %s", method, path, response.Proto, response.StatusCode, want, details)
 	}
-	if want >= 400 && response.Header.Get("Content-Type") != "application/problem+json" {
+	if want >= 400 && want != 412 && response.Header.Get("Content-Type") != "application/problem+json" {
 		t.Fatalf("unexpected error Content-Type: %s", response.Header.Get("Content-Type"))
 	}
 	return response

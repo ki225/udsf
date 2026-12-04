@@ -15,7 +15,7 @@ import (
 const maxRecordBody = 8 << 20
 
 func (s *Server) putRecord(c *gin.Context) {
-	key, ok := recordRequest(c)
+	key, options, ok := recordRequest(c)
 	if !ok {
 		return
 	}
@@ -37,17 +37,39 @@ func (s *Server) putRecord(c *gin.Context) {
 		}
 		return
 	}
-	if !s.processor.PutRecord(key, record) {
-		c.Status(http.StatusNoContent)
+	if err := s.expiry.validateCallback(record.Meta); err != nil {
+		problem(c, http.StatusBadRequest, "", err.Error())
 		return
 	}
 	location := url.URL{Scheme: "http", Host: c.Request.Host, Path: c.Request.URL.Path, RawPath: c.Request.URL.RawPath}
-	c.Header("Location", location.String())
-	s.sendRecord(c, http.StatusCreated, record)
+	record.Location = location.String()
+	result := s.processor.PutRecord(key, record, options.conditions.allowMutation, s.expiry.MaxTTL, options.getPrevious)
+	if result.TTLRejected {
+		problem(c, http.StatusForbidden, "TTL_VALUE_NOT_ALLOWED", "requested ttl exceeds the configured maximum")
+		return
+	}
+	if !result.Applied {
+		s.preconditionFailed(c, options, result)
+		return
+	}
+	if result.Existed {
+		if options.getPrevious {
+			s.sendRecord(c, http.StatusOK, result.Previous)
+			return
+		}
+		if result.TTLAdjusted {
+			s.sendRecord(c, http.StatusOK, result.Current)
+			return
+		}
+		c.Status(http.StatusNoContent)
+		return
+	}
+	c.Header("Location", result.Current.Location)
+	s.sendRecord(c, http.StatusCreated, result.Current)
 }
 
 func (s *Server) getRecord(c *gin.Context) {
-	key, ok := recordRequest(c)
+	key, options, ok := recordRequest(c)
 	if !ok {
 		return
 	}
@@ -56,39 +78,63 @@ func (s *Server) getRecord(c *gin.Context) {
 		recordNotFound(c)
 		return
 	}
+	setRecordValidators(c, record)
+	if status := options.conditions.readStatus(record); status != http.StatusOK {
+		c.Status(status)
+		return
+	}
 	s.sendRecord(c, http.StatusOK, record)
 }
 
 func (s *Server) deleteRecord(c *gin.Context) {
-	key, ok := recordRequest(c)
+	key, options, ok := recordRequest(c)
 	if !ok {
 		return
 	}
-	if !s.processor.DeleteRecord(key) {
+	result := s.processor.DeleteRecord(key, options.conditions.allowMutation)
+	if !result.Existed {
 		recordNotFound(c)
+		return
+	}
+	if !result.Applied {
+		s.preconditionFailed(c, options, result)
+		return
+	}
+	if options.getPrevious {
+		s.sendRecord(c, http.StatusOK, result.Previous)
 		return
 	}
 	c.Status(http.StatusNoContent)
 }
 
-func recordRequest(c *gin.Context) (context.RecordKey, bool) {
+type recordOptions struct {
+	getPrevious bool
+	conditions  recordConditions
+}
+
+func recordRequest(c *gin.Context) (context.RecordKey, recordOptions, bool) {
+	var options recordOptions
 	query, err := url.ParseQuery(c.Request.URL.RawQuery)
 	if err != nil {
 		problem(c, http.StatusBadRequest, "", "invalid query string")
-		return context.RecordKey{}, false
+		return context.RecordKey{}, options, false
 	}
 	for name, values := range query {
-		if name != "supported-features" || len(values) != 1 || !validSupportedFeatures(values[0]) {
-			problem(c, http.StatusBadRequest, "", "invalid or unsupported query option: "+name)
-			return context.RecordKey{}, false
+		if options.parseQueryOption(c.Request.Method, name, values) {
+			continue
 		}
+		problem(c, http.StatusBadRequest, "", "invalid or unsupported query option: "+name)
+		return context.RecordKey{}, options, false
 	}
-	// Single-record responses do not define a SupportedFeatures field.
-	// This server implements none of the optional features in TS 29.598 §6.1.8.
-	for _, field := range []string{"If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "If-Range", "Range"} {
+	options.conditions, err = parseRecordConditions(c.Request)
+	if err != nil {
+		problem(c, http.StatusBadRequest, "", err.Error())
+		return context.RecordKey{}, options, false
+	}
+	for _, field := range []string{"If-Range", "Range"} {
 		if len(c.Request.Header.Values(field)) != 0 {
 			problem(c, http.StatusBadRequest, "", "unsupported request header: "+field)
-			return context.RecordKey{}, false
+			return context.RecordKey{}, options, false
 		}
 	}
 	var key context.RecordKey
@@ -99,11 +145,32 @@ func recordRequest(c *gin.Context) (context.RecordKey, bool) {
 		value, err := url.PathUnescape(c.Param(field.name))
 		if err != nil || value == "" || !utf8.ValidString(value) || containsControl(value) {
 			problem(c, http.StatusBadRequest, "", "invalid "+field.name)
-			return context.RecordKey{}, false
+			return context.RecordKey{}, options, false
 		}
 		*field.target = value
 	}
-	return key, true
+	return key, options, true
+}
+
+func (options *recordOptions) parseQueryOption(method, name string, values []string) bool {
+	if len(values) != 1 {
+		return false
+	}
+	value := values[0]
+	switch name {
+	case "get-previous":
+		if (method != http.MethodPut && method != http.MethodDelete) || (value != "true" && value != "false") {
+			return false
+		}
+		options.getPrevious = value == "true"
+		return true
+	case "supported-features":
+		// Single-record responses have no SupportedFeatures field.
+		// The producer implements zero optional bits from TS 29.598 §6.1.8.
+		return validSupportedFeatures(value)
+	default:
+		return false
+	}
 }
 
 func validSupportedFeatures(value string) bool {
@@ -136,6 +203,14 @@ func (s *Server) sendRecord(c *gin.Context, status int, record context.Record) {
 		return
 	}
 	c.Data(status, contentType, body)
+}
+
+func (s *Server) preconditionFailed(c *gin.Context, options recordOptions, result context.Mutation) {
+	if options.getPrevious && result.Existed {
+		s.sendRecord(c, http.StatusPreconditionFailed, result.Previous)
+		return
+	}
+	c.Status(http.StatusPreconditionFailed)
 }
 
 func recordNotFound(c *gin.Context) {

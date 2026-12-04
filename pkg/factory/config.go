@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -27,7 +29,26 @@ type Info struct {
 }
 
 type Configuration struct {
-	SBI SBI `yaml:"sbi"`
+	SBI          SBI          `yaml:"sbi"`
+	RecordExpiry RecordExpiry `yaml:"recordExpiry"`
+}
+
+type RecordExpiry struct {
+	MaxTTL          time.Duration `yaml:"maxTTL"`
+	CallbackOrigins []string      `yaml:"callbackOrigins"`
+}
+
+func (r RecordExpiry) validate() error {
+	if r.MaxTTL < 0 {
+		return errors.New("configuration.recordExpiry.maxTTL must be zero or positive")
+	}
+	for _, origin := range r.CallbackOrigins {
+		u, err := url.Parse(origin)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || origin != u.Scheme+"://"+u.Host {
+			return errors.New("configuration.recordExpiry.callbackOrigins entries must be HTTP(S) origins without paths")
+		}
+	}
+	return nil
 }
 
 type SBI struct {
@@ -85,6 +106,9 @@ func (c Config) validate() error {
 	}
 	if c.Logger.Enable == nil {
 		return errors.New("logger.enable must be set")
+	}
+	if err := c.Configuration.RecordExpiry.validate(); err != nil {
+		return err
 	}
 	_, err = c.Logger.LogLevel()
 	return err

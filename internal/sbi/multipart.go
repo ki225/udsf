@@ -89,7 +89,19 @@ func decodeMeta(data []byte, meta *context.RecordMeta) error {
 		return errors.New("RecordMeta must be a JSON object")
 	}
 	for name, value := range fields {
-		if name != "tags" {
+		switch name {
+		case "ttl":
+			if err := json.Unmarshal(value, &meta.TTL); err != nil || meta.TTL == nil || meta.TTL.IsZero() {
+				return errors.New("RecordMeta ttl must be a valid DateTime")
+			}
+			continue
+		case "callbackReference":
+			if err := json.Unmarshal(value, &meta.CallbackReference); err != nil || meta.CallbackReference == "" {
+				return errors.New("RecordMeta callbackReference must be a nonempty URI")
+			}
+			continue
+		case "tags":
+		default:
 			return fmt.Errorf("unsupported RecordMeta field: %s", name)
 		}
 		var tags map[string][]*string
@@ -108,6 +120,9 @@ func decodeMeta(data []byte, meta *context.RecordMeta) error {
 				meta.Tags[tag] = append(meta.Tags[tag], *tagValue)
 			}
 		}
+	}
+	if meta.CallbackReference != "" && meta.TTL == nil {
+		return errors.New("RecordMeta callbackReference requires ttl")
 	}
 	return nil
 }
@@ -129,6 +144,12 @@ func readPart(part *multipart.Part) ([]byte, error) {
 func encodeRecord(record context.Record) ([]byte, string, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
+	// A stored revision uses a stable MIME representation for strong ETags.
+	if record.Revision != "" {
+		if err := writer.SetBoundary("udsf-" + record.Revision); err != nil {
+			return nil, "", err
+		}
+	}
 	meta, err := json.Marshal(record.Meta)
 	if err != nil {
 		return nil, "", err
