@@ -6,6 +6,10 @@ configuration:
     scheme: http
     bindingIPv4: "127.0.0.1"
     port: 8000
+  # recordExpiry:
+  #   maxTTL: "10m"
+  #   callbackOrigins:
+  #     - "http://127.0.0.1:9000"
 logger:
   enable: true
   level: info

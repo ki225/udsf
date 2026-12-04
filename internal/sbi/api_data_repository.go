@@ -37,7 +37,17 @@ func (s *Server) putRecord(c *gin.Context) {
 		}
 		return
 	}
-	result := s.processor.PutRecord(key, record, options.conditions.allowMutation)
+	if err := s.expiry.validateCallback(record.Meta); err != nil {
+		problem(c, http.StatusBadRequest, "", err.Error())
+		return
+	}
+	location := url.URL{Scheme: "http", Host: c.Request.Host, Path: c.Request.URL.Path, RawPath: c.Request.URL.RawPath}
+	record.Location = location.String()
+	result := s.processor.PutRecord(key, record, options.conditions.allowMutation, s.expiry.MaxTTL, options.getPrevious)
+	if result.TTLRejected {
+		problem(c, http.StatusForbidden, "TTL_VALUE_NOT_ALLOWED", "requested ttl exceeds the configured maximum")
+		return
+	}
 	if !result.Applied {
 		s.preconditionFailed(c, options, result)
 		return
@@ -47,11 +57,14 @@ func (s *Server) putRecord(c *gin.Context) {
 			s.sendRecord(c, http.StatusOK, result.Previous)
 			return
 		}
+		if result.TTLAdjusted {
+			s.sendRecord(c, http.StatusOK, result.Current)
+			return
+		}
 		c.Status(http.StatusNoContent)
 		return
 	}
-	location := url.URL{Scheme: "http", Host: c.Request.Host, Path: c.Request.URL.Path, RawPath: c.Request.URL.RawPath}
-	c.Header("Location", location.String())
+	c.Header("Location", result.Current.Location)
 	s.sendRecord(c, http.StatusCreated, result.Current)
 }
 
