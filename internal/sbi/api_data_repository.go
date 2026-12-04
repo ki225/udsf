@@ -72,10 +72,19 @@ func (s *Server) deleteRecord(c *gin.Context) {
 }
 
 func recordRequest(c *gin.Context) (context.RecordKey, bool) {
-	if c.Request.URL.RawQuery != "" {
-		problem(c, http.StatusBadRequest, "", "query options are not supported")
+	query, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		problem(c, http.StatusBadRequest, "", "invalid query string")
 		return context.RecordKey{}, false
 	}
+	for name, values := range query {
+		if name != "supported-features" || len(values) != 1 || !validSupportedFeatures(values[0]) {
+			problem(c, http.StatusBadRequest, "", "invalid or unsupported query option: "+name)
+			return context.RecordKey{}, false
+		}
+	}
+	// Single-record responses do not define a SupportedFeatures field.
+	// This server implements none of the optional features in TS 29.598 §6.1.8.
 	for _, field := range []string{"If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "If-Range", "Range"} {
 		if len(c.Request.Header.Values(field)) != 0 {
 			problem(c, http.StatusBadRequest, "", "unsupported request header: "+field)
@@ -95,6 +104,18 @@ func recordRequest(c *gin.Context) (context.RecordKey, bool) {
 		*field.target = value
 	}
 	return key, true
+}
+
+func validSupportedFeatures(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, digit := range value {
+		if !('0' <= digit && digit <= '9' || 'a' <= digit && digit <= 'f' || 'A' <= digit && digit <= 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 func containsControl(value string) bool {

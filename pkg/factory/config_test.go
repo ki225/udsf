@@ -30,7 +30,7 @@ func TestReadConfig(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "udsfcfg.yaml")
-			data := strings.Replace(string(sample), test.old, test.replacement, 1)
+			data := strings.Replace(strings.ReplaceAll(string(sample), "\r\n", "\n"), test.old, test.replacement, 1)
 			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 				t.Fatal(err)
 			}

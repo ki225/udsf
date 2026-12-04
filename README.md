@@ -13,6 +13,8 @@ go run ./cmd -config config/udsfcfg.yaml
 
 The config sets the SBI IPv4 bind address and port, plus the logging level. The bundled example uses `127.0.0.1:8000`. A Record request body can be up to 8 MiB including MIME framing. The server accepts an empty RecordMeta object or metadata containing tags. Expiry, callbacks, schema IDs, query options and conditional requests return errors. NRF integration, authentication, timers and persistent storage are outside this version.
 
+Single-record requests accept the hexadecimal `supported-features` query parameter. This version supports zero optional feature bits. The single-record response schemas have no feature bitmask field.
+
 ## Try the API
 
 Use a curl build with HTTP/2 support. The example creates a Record with a JSON metadata part and a binary block, retrieves it, then deletes it.
