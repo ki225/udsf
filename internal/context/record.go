@@ -1,5 +1,7 @@
 package context
 
+import "time"
+
 type RecordKey struct {
 	RealmID   string
 	StorageID string
@@ -11,9 +13,11 @@ type RecordMeta struct {
 }
 
 type Record struct {
-	MetaID string
-	Meta   RecordMeta
-	Blocks []Block
+	Revision   string
+	ModifiedAt time.Time
+	MetaID     string
+	Meta       RecordMeta
+	Blocks     []Block
 }
 
 type Block struct {

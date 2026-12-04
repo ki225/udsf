@@ -129,6 +129,12 @@ func readPart(part *multipart.Part) ([]byte, error) {
 func encodeRecord(record context.Record) ([]byte, string, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
+	// A stored revision uses a stable MIME representation for strong ETags.
+	if record.Revision != "" {
+		if err := writer.SetBoundary("udsf-" + record.Revision); err != nil {
+			return nil, "", err
+		}
+	}
 	meta, err := json.Marshal(record.Meta)
 	if err != nil {
 		return nil, "", err

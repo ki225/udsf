@@ -11,7 +11,7 @@ go build ./...
 go run ./cmd -config config/udsfcfg.yaml
 ```
 
-The config sets the SBI IPv4 bind address and port, plus the logging level. The bundled example uses `127.0.0.1:8000`. A Record request body can be up to 8 MiB including MIME framing. The server accepts an empty RecordMeta object or metadata containing tags. Expiry, callbacks, schema IDs and conditional requests return errors. PUT and DELETE accept `get-previous=true` and return the old Record with 200 when one exists. NRF integration, authentication, timers and persistent storage are outside this version.
+The config sets the SBI IPv4 bind address and port, plus the logging level. The bundled example uses `127.0.0.1:8000`. A Record request body can be up to 8 MiB including MIME framing. The server accepts an empty RecordMeta object or metadata containing tags. Expiry, callbacks and schema IDs return errors. GET uses ETag and Last-Modified validators. Conditional writes are evaluated atomically with the mutation. PUT and DELETE accept `get-previous=true` and return the old Record with 200 when one exists. NRF integration, authentication, timers and persistent storage are outside this version.
 
 ## Try the API
 
