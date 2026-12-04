@@ -15,7 +15,7 @@ import (
 const maxRecordBody = 8 << 20
 
 func (s *Server) putRecord(c *gin.Context) {
-	key, ok := recordRequest(c)
+	key, options, ok := recordRequest(c)
 	if !ok {
 		return
 	}
@@ -37,7 +37,12 @@ func (s *Server) putRecord(c *gin.Context) {
 		}
 		return
 	}
-	if !s.processor.PutRecord(key, record) {
+	previous, existed := s.processor.PutRecord(key, record)
+	if existed {
+		if options.getPrevious {
+			s.sendRecord(c, http.StatusOK, previous)
+			return
+		}
 		c.Status(http.StatusNoContent)
 		return
 	}
@@ -47,7 +52,7 @@ func (s *Server) putRecord(c *gin.Context) {
 }
 
 func (s *Server) getRecord(c *gin.Context) {
-	key, ok := recordRequest(c)
+	key, _, ok := recordRequest(c)
 	if !ok {
 		return
 	}
@@ -60,26 +65,44 @@ func (s *Server) getRecord(c *gin.Context) {
 }
 
 func (s *Server) deleteRecord(c *gin.Context) {
-	key, ok := recordRequest(c)
+	key, options, ok := recordRequest(c)
 	if !ok {
 		return
 	}
-	if !s.processor.DeleteRecord(key) {
+	previous, existed := s.processor.DeleteRecord(key)
+	if !existed {
 		recordNotFound(c)
+		return
+	}
+	if options.getPrevious {
+		s.sendRecord(c, http.StatusOK, previous)
 		return
 	}
 	c.Status(http.StatusNoContent)
 }
 
-func recordRequest(c *gin.Context) (context.RecordKey, bool) {
-	if c.Request.URL.RawQuery != "" {
-		problem(c, http.StatusBadRequest, "", "query options are not supported")
-		return context.RecordKey{}, false
+type recordOptions struct {
+	getPrevious bool
+}
+
+func recordRequest(c *gin.Context) (context.RecordKey, recordOptions, bool) {
+	var options recordOptions
+	query, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		problem(c, http.StatusBadRequest, "", "invalid query string")
+		return context.RecordKey{}, options, false
+	}
+	for name, values := range query {
+		if name != "get-previous" || (c.Request.Method != http.MethodPut && c.Request.Method != http.MethodDelete) || len(values) != 1 || (values[0] != "true" && values[0] != "false") {
+			problem(c, http.StatusBadRequest, "", "invalid or unsupported query option: "+name)
+			return context.RecordKey{}, options, false
+		}
+		options.getPrevious = values[0] == "true"
 	}
 	for _, field := range []string{"If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "If-Range", "Range"} {
 		if len(c.Request.Header.Values(field)) != 0 {
 			problem(c, http.StatusBadRequest, "", "unsupported request header: "+field)
-			return context.RecordKey{}, false
+			return context.RecordKey{}, options, false
 		}
 	}
 	var key context.RecordKey
@@ -90,11 +113,11 @@ func recordRequest(c *gin.Context) (context.RecordKey, bool) {
 		value, err := url.PathUnescape(c.Param(field.name))
 		if err != nil || value == "" || !utf8.ValidString(value) || containsControl(value) {
 			problem(c, http.StatusBadRequest, "", "invalid "+field.name)
-			return context.RecordKey{}, false
+			return context.RecordKey{}, options, false
 		}
 		*field.target = value
 	}
-	return key, true
+	return key, options, true
 }
 
 func containsControl(value string) bool {

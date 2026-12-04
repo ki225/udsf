@@ -15,7 +15,8 @@ func TestStoreConcurrentCreateAndReplace(t *testing.T) {
 	for _, value := range []string{"first", "second"} {
 		wg.Go(func() {
 			<-start
-			created <- store.Put(key, Record{Blocks: []Block{{Value: []byte(value)}}})
+			_, existed := store.Put(key, Record{Blocks: []Block{{Value: []byte(value)}}})
+			created <- !existed
 		})
 	}
 	close(start)
@@ -38,11 +39,15 @@ func TestStoreConcurrentCreateAndReplace(t *testing.T) {
 	}
 	other := key
 	other.StorageID = "b"
-	if !store.Put(other, record) || store.Put(key, Record{}) {
+	_, otherExisted := store.Put(other, record)
+	previous, keyExisted := store.Put(key, Record{})
+	if otherExisted || !keyExisted || len(previous.Blocks) != 1 {
 		t.Fatal("PUT did not distinguish creation from replacement")
 	}
 	replaced, _ := store.Get(key)
-	if len(replaced.Blocks) != 0 || !store.Delete(key) || store.Delete(key) {
+	_, deleted := store.Delete(key)
+	_, deletedAgain := store.Delete(key)
+	if len(replaced.Blocks) != 0 || !deleted || deletedAgain {
 		t.Fatal("unexpected replacement or deletion result")
 	}
 	if _, exists := store.Get(other); !exists {
