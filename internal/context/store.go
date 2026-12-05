@@ -15,13 +15,13 @@ func NewStore() *Store {
 	return &Store{records: make(map[RecordKey]Record)}
 }
 
-func (s *Store) Put(key RecordKey, record Record) bool {
+func (s *Store) Put(key RecordKey, record Record) (Record, bool) {
 	record = copyRecord(record)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, exists := s.records[key]
+	previous, exists := s.records[key]
 	s.records[key] = record
-	return !exists
+	return copyRecord(previous), exists
 }
 
 func (s *Store) Get(key RecordKey) (Record, bool) {
@@ -31,12 +31,12 @@ func (s *Store) Get(key RecordKey) (Record, bool) {
 	return copyRecord(record), exists
 }
 
-func (s *Store) Delete(key RecordKey) bool {
+func (s *Store) Delete(key RecordKey) (Record, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, exists := s.records[key]
+	previous, exists := s.records[key]
 	delete(s.records, key)
-	return exists
+	return copyRecord(previous), exists
 }
 
 func copyRecord(record Record) Record {

@@ -47,7 +47,7 @@ func TestRecordOverH2C(t *testing.T) {
 	request(t, client, http.MethodPut, path, contentType, body[:len(body)-12], nil, 400)
 	request(t, client, http.MethodPut, path, "application/json", body, nil, 415)
 	request(t, client, http.MethodPut, path, emptyType, empty, http.Header{"If-Match": {"*"}}, 400)
-	request(t, client, http.MethodDelete, path+"?get-previous=true", "", nil, nil, 400)
+	request(t, client, http.MethodDelete, path+"?get-previous=invalid", "", nil, nil, 400)
 	request(t, client, http.MethodPut, path, emptyType,
 		bytes.Replace(empty, []byte("{}"), []byte(`{"ttl":"2030-01-01T00:00:00Z"}`), 1), nil, 400)
 	request(t, client, http.MethodPut, path, contentType, bytes.Repeat([]byte("x"), maxRecordBody+1), nil, 413)
@@ -68,6 +68,32 @@ func TestRecordOverH2C(t *testing.T) {
 	for _, isolatedPath := range []string{other, otherRealm} {
 		checkRecord(t, request(t, client, http.MethodGet, isolatedPath, "", nil, nil, 200), sample)
 	}
+}
+
+func TestGetPreviousOverH2C(t *testing.T) {
+	client, base := startSBI(t)
+	path := base + "/nudsf-dr/v1/lab/amf/records/previous"
+	withPrevious := path + "?get-previous=true"
+	old := udsfcontext.Record{
+		Blocks: []udsfcontext.Block{{ID: "context", ContentType: "application/octet-stream", Value: []byte("old")}},
+	}
+	body, mediaType, err := encodeRecord(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := udsfcontext.Record{}
+	next, nextType, err := encodeRecord(replacement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkRecord(t, request(t, client, http.MethodPut, withPrevious, mediaType, body, nil, 201), old)
+	checkRecord(t, request(t, client, http.MethodPut, withPrevious, nextType, next, nil, 200), old)
+	checkRecord(t, request(t, client, http.MethodGet, path, "", nil, nil, 200), replacement)
+	request(t, client, http.MethodPut, path+"?get-previous=false", mediaType, body, nil, 204)
+	request(t, client, http.MethodGet, withPrevious, "", nil, nil, 400)
+	request(t, client, http.MethodDelete, withPrevious+"&get-previous=false", "", nil, nil, 400)
+	checkRecord(t, request(t, client, http.MethodDelete, withPrevious, "", nil, nil, 200), old)
+	request(t, client, http.MethodDelete, withPrevious, "", nil, nil, 404)
 }
 
 func startSBI(t *testing.T) (*http.Client, string) {
