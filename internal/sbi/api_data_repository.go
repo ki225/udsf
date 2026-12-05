@@ -14,6 +14,8 @@ import (
 
 const maxRecordBody = 8 << 20
 
+// TS 29.598 clause 6.1.3.3.3.2: On replacement, get-previous requests HTTP 200
+// with the previous Record. An ordinary replacement returns HTTP 204.
 func (s *Server) putRecord(c *gin.Context) {
 	key, options, ok := recordRequest(c)
 	if !ok {
@@ -86,6 +88,8 @@ func (s *Server) getRecord(c *gin.Context) {
 	s.sendRecord(c, http.StatusOK, record)
 }
 
+// TS 29.598 clause 6.1.3.3.3.3: With get-previous, return the deleted Record
+// in HTTP 200. An ordinary deletion returns HTTP 204.
 func (s *Server) deleteRecord(c *gin.Context) {
 	key, options, ok := recordRequest(c)
 	if !ok {
@@ -172,6 +176,8 @@ func (s *Server) sendRecord(c *gin.Context, status int, record context.Record) {
 	c.Data(status, contentType, body)
 }
 
+// TS 29.598 clauses 6.1.3.3.3.2 and 6.1.3.3.3.3: On HTTP 412, include
+// the stored Record when get-previous requests it and a Record exists.
 func (s *Server) preconditionFailed(c *gin.Context, options recordOptions, result context.Mutation) {
 	if options.getPrevious && result.Existed {
 		s.sendRecord(c, http.StatusPreconditionFailed, result.Previous)
