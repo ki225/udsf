@@ -126,11 +126,11 @@ func recordRequest(c *gin.Context) (context.RecordKey, recordOptions, bool) {
 		return context.RecordKey{}, options, false
 	}
 	for name, values := range query {
-		if name != "get-previous" || (c.Request.Method != http.MethodPut && c.Request.Method != http.MethodDelete) || len(values) != 1 || (values[0] != "true" && values[0] != "false") {
-			problem(c, http.StatusBadRequest, "", "invalid or unsupported query option: "+name)
-			return context.RecordKey{}, options, false
+		if options.parseQueryOption(c.Request.Method, name, values) {
+			continue
 		}
-		options.getPrevious = values[0] == "true"
+		problem(c, http.StatusBadRequest, "", "invalid or unsupported query option: "+name)
+		return context.RecordKey{}, options, false
 	}
 	options.conditions, err = parseRecordConditions(c.Request)
 	if err != nil {
@@ -156,6 +156,41 @@ func recordRequest(c *gin.Context) (context.RecordKey, recordOptions, bool) {
 		*field.target = value
 	}
 	return key, options, true
+}
+
+func (options *recordOptions) parseQueryOption(method, name string, values []string) bool {
+	if len(values) != 1 {
+		return false
+	}
+	value := values[0]
+	switch name {
+	case "get-previous":
+		if (method != http.MethodPut && method != http.MethodDelete) || (value != "true" && value != "false") {
+			return false
+		}
+		options.getPrevious = value == "true"
+		return true
+	case "supported-features":
+		// TS 29.598 clause 6.1.8: Negotiate optional feature bits using TS 29.500 clause 6.6.
+		// TS 29.598 Annex A.2: Single-Record responses have no SupportedFeatures field.
+		// This implementation supports zero optional bits.
+		return validSupportedFeatures(value)
+	default:
+		return false
+	}
+}
+
+// TS 29.571 clause 5.2.2: SupportedFeatures is a hexadecimal bitmask string.
+func validSupportedFeatures(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, digit := range value {
+		if !('0' <= digit && digit <= '9' || 'a' <= digit && digit <= 'f' || 'A' <= digit && digit <= 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 func containsControl(value string) bool {

@@ -70,6 +70,22 @@ func TestRecordOverH2C(t *testing.T) {
 	}
 }
 
+func TestSupportedFeaturesOverH2C(t *testing.T) {
+	client, base := startSBI(t)
+	path := base + "/nudsf-dr/v1/lab/amf/records/features"
+	record := udsfcontext.Record{}
+	body, mediaType, err := encodeRecord(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkRecord(t, request(t, client, http.MethodPut, path+"?supported-features=Af", mediaType, body, nil, 201), record)
+	checkRecord(t, request(t, client, http.MethodGet, path+"?supported-features=0", "", nil, nil, 200), record)
+	for _, query := range []string{"supported-features=", "supported-features=0x1", "supported-features=1&supported-features=2"} {
+		request(t, client, http.MethodDelete, path+"?"+query, "", nil, nil, 400)
+	}
+	checkRecord(t, request(t, client, http.MethodDelete, path+"?supported-features=a&get-previous=true", "", nil, nil, 200), record)
+}
+
 func TestGetPreviousOverH2C(t *testing.T) {
 	client, base := startSBI(t)
 	path := base + "/nudsf-dr/v1/lab/amf/records/previous"

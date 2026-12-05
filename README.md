@@ -17,6 +17,8 @@ The config sets the SBI IPv4 bind address and port, plus the logging level. The 
 
 Add the optional `configuration.recordExpiry` section. Set `maxTTL` to a Go duration string such as `"10m"` to cap TTLs. A zero or omitted limit leaves TTL uncapped. Use `callbackOrigins` to list permitted HTTP(S) origins such as `http://127.0.0.1:9000`. An omitted list permits expiry without callbacks. HTTP origins must accept h2c. The callback receives a multipart Record and a Content-Location header. The in-memory service logs notification failures and does not persist notifications for retry.
 
+Single-record requests accept the hexadecimal `supported-features` query parameter. This version supports zero optional feature bits. The single-record response schemas have no feature bitmask field.
+
 ## Try the API
 
 Use a curl build with HTTP/2 support. The example creates a Record with a JSON metadata part and a binary block, retrieves it, then deletes it.
