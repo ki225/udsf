@@ -171,14 +171,16 @@ func (options *recordOptions) parseQueryOption(method, name string, values []str
 		options.getPrevious = value == "true"
 		return true
 	case "supported-features":
-		// Single-record responses have no SupportedFeatures field.
-		// The producer implements zero optional bits from TS 29.598 §6.1.8.
+		// TS 29.598 clause 6.1.8: Negotiate optional feature bits using TS 29.500 clause 6.6.
+		// TS 29.598 Annex A.2: Single-Record responses have no SupportedFeatures field.
+		// This implementation supports zero optional bits.
 		return validSupportedFeatures(value)
 	default:
 		return false
 	}
 }
 
+// TS 29.571 clause 5.2.2: SupportedFeatures is a hexadecimal bitmask string.
 func validSupportedFeatures(value string) bool {
 	if value == "" {
 		return false
