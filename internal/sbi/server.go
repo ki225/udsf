@@ -16,10 +16,11 @@ type Server struct {
 	processor *processor.Processor
 	log       *slog.Logger
 	expiry    ExpiryPolicy
+	timers    *TimerService
 }
 
-func NewServer(address string, p *processor.Processor, log *slog.Logger, expiry ExpiryPolicy) *Server {
-	s := &Server{processor: p, log: log, expiry: expiry}
+func NewServer(address string, p *processor.Processor, log *slog.Logger, expiry ExpiryPolicy, timers *TimerService) *Server {
+	s := &Server{processor: p, log: log, expiry: expiry, timers: timers}
 	protocols := new(http.Protocols)
 	protocols.SetUnencryptedHTTP2(true)
 	s.http = &http.Server{

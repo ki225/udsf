@@ -18,17 +18,17 @@ type ExpiryPolicy struct {
 	CallbackOrigins []string
 }
 
-func (p ExpiryPolicy) validateCallback(meta context.RecordMeta) error {
-	if meta.CallbackReference == "" {
+func validateCallback(reference string, origins []string) error {
+	if reference == "" {
 		return nil
 	}
-	callback, err := url.Parse(meta.CallbackReference)
+	callback, err := url.Parse(reference)
 	if err != nil || callback.Hostname() == "" || callback.User != nil || callback.Fragment != "" ||
 		(callback.Scheme != "http" && callback.Scheme != "https") {
 		return errors.New("callbackReference must be an absolute HTTP(S) URI without credentials or a fragment")
 	}
 	origin := callback.Scheme + "://" + callback.Host
-	for _, allowed := range p.CallbackOrigins {
+	for _, allowed := range origins {
 		if strings.EqualFold(origin, allowed) {
 			return nil
 		}
@@ -36,15 +36,20 @@ func (p ExpiryPolicy) validateCallback(meta context.RecordMeta) error {
 	return errors.New("callbackReference origin is not allowed")
 }
 
-func NewExpiryNotifier(log *slog.Logger) func(context.Record) {
+func newCallbackClient() *http.Client {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP2(true)
 	protocols.SetUnencryptedHTTP2(true)
-	client := &http.Client{
+	return &http.Client{
 		Transport:     &http.Transport{Protocols: protocols, IdleConnTimeout: 30 * time.Second},
 		Timeout:       5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+
+}
+
+func NewExpiryNotifier(log *slog.Logger) func(context.Record) {
+	client := newCallbackClient()
 	return func(record context.Record) {
 		if err := sendExpiryNotification(client, record); err != nil {
 			log.Warn("record expiry notification failed", "error", err)
@@ -63,6 +68,10 @@ func sendExpiryNotification(client *http.Client, record context.Record) error {
 	}
 	request.Header.Set("Content-Type", contentType)
 	request.Header.Set("Content-Location", record.Location)
+	return deliverCallback(client, request)
+}
+
+func deliverCallback(client *http.Client, request *http.Request) error {
 	response, err := client.Do(request)
 	if err != nil {
 		// url.Error includes the callback URI, which can contain consumer-specific data.

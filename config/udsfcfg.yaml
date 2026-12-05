@@ -10,6 +10,9 @@ configuration:
   #   maxTTL: "10m"
   #   callbackOrigins:
   #     - "http://127.0.0.1:9000"
+  # timer:
+  #   callbackOrigins:
+  #     - "http://127.0.0.1:9000"
 logger:
   enable: true
   level: info

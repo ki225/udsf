@@ -146,7 +146,7 @@ func encodeRecord(record context.Record) ([]byte, string, error) {
 	writer := multipart.NewWriter(&body)
 	// A stored revision uses a stable MIME representation for strong ETags.
 	if record.Revision != "" {
-		if err := writer.SetBoundary("udsf-" + record.Revision); err != nil {
+		if err := writer.SetBoundary(recordBoundary(record.Revision)); err != nil {
 			return nil, "", err
 		}
 	}
@@ -169,8 +169,13 @@ func encodeRecord(record context.Record) ([]byte, string, error) {
 	if err := writer.Close(); err != nil {
 		return nil, "", err
 	}
-	contentType := mime.FormatMediaType("multipart/mixed", map[string]string{"boundary": writer.Boundary()})
-	return body.Bytes(), contentType, nil
+	return body.Bytes(), recordContentType(writer.Boundary()), nil
+}
+
+func recordBoundary(revision string) string { return "udsf-" + revision }
+
+func recordContentType(boundary string) string {
+	return mime.FormatMediaType("multipart/mixed", map[string]string{"boundary": boundary})
 }
 
 func writePart(writer *multipart.Writer, id, contentType, encoding string, value []byte) error {

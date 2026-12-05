@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,6 +70,76 @@ func TestRecordOverH2C(t *testing.T) {
 	for _, isolatedPath := range []string{other, otherRealm} {
 		checkRecord(t, request(t, client, http.MethodGet, isolatedPath, "", nil, nil, 200), sample)
 	}
+}
+
+func TestSBIMethodDispatchOverH2C(t *testing.T) {
+	client, base := startSBI(t)
+	record := base + recordBasePath + "/lab/amf/records/id"
+	timers := base + timerBasePath + "/lab/amf/timers"
+	for _, route := range []struct {
+		method, url string
+		status      int
+	}{
+		{http.MethodPatch, record, 501},
+		{http.MethodPatch, base + recordBasePath + "/unknown", 501},
+		{http.MethodPost, timers + "/id", 501},
+		{http.MethodPatch, timers + "/unknown/extra", 404},
+		{http.MethodGet, base + recordBasePath + "/unknown", 404},
+		{http.MethodPost, base + "/unknown", 404},
+	} {
+		response := request(t, client, route.method, route.url, "", nil, nil, route.status)
+		if allow := response.Header.Get("Allow"); allow != "" {
+			t.Fatalf("%s %s returned unexpected Allow: %q", route.method, route.url, allow)
+		}
+	}
+	response := request(t, client, http.MethodPatch, timers, "", nil, nil, 405)
+	methods := strings.Fields(strings.ReplaceAll(response.Header.Get("Allow"), ",", " "))
+	if len(methods) != 2 || !slices.Contains(methods, http.MethodGet) || !slices.Contains(methods, http.MethodDelete) {
+		t.Fatalf("unexpected Allow methods: %v", methods)
+	}
+}
+
+func TestRecordAcceptOverH2C(t *testing.T) {
+	client, base := startSBI(t)
+	path := base + recordBasePath + "/lab/amf/records/accept"
+	record := udsfcontext.Record{}
+	body, media, err := encodeRecord(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request(t, client, http.MethodPut, path, media, body, nil, 201)
+	current := request(t, client, http.MethodGet, path, "", nil, nil, 200)
+	tag := current.Header.Get("ETag")
+	for _, test := range []struct {
+		name   string
+		accept []string
+		status int
+	}{
+		{"json only", []string{"application/json"}, 406},
+		{"exact", []string{"MULTIPART/MIXED"}, 200},
+		{"type wildcard", []string{"multipart/*"}, 200},
+		{"any media", []string{"*/*"}, 200},
+		{"specific exclusion", []string{"*/*;q=1", "multipart/mixed;q=0"}, 406},
+		{"matching boundary", []string{current.Header.Get("Content-Type")}, 200},
+		{"different boundary", []string{"multipart/mixed; boundary=other"}, 406},
+		{"quoted comma", []string{`multipart/mixed; boundary="a,b", multipart/*`}, 200},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := request(t, client, http.MethodGet, path, "", nil, http.Header{"Accept": test.accept}, test.status)
+			if got := response.Header.Get("Vary"); got != "Accept" {
+				t.Fatalf("Vary = %q, want Accept", got)
+			}
+			if test.status == 200 {
+				checkRecord(t, response, record)
+			}
+		})
+	}
+	request(t, client, http.MethodGet, path, "", nil, http.Header{"Accept": {"application/json"}, "If-None-Match": {tag}}, 406)
+	cached := request(t, client, http.MethodGet, path, "", nil, http.Header{"Accept": {"multipart/mixed"}, "If-None-Match": {tag}}, 304)
+	if cached.Header.Get("Vary") != "Accept" {
+		t.Fatal("304 did not preserve Vary: Accept")
+	}
+	request(t, client, http.MethodGet, path+"-missing", "", nil, http.Header{"Accept": {"application/json"}}, 404)
 }
 
 func TestSupportedFeaturesOverH2C(t *testing.T) {
@@ -149,6 +221,11 @@ func startSBI(t *testing.T) (*http.Client, string) {
 
 func startSBIWithExpiry(t *testing.T, policy ExpiryPolicy) (*http.Client, string) {
 	t.Helper()
+	return startSBIWithPolicies(t, policy, nil)
+}
+
+func startSBIWithPolicies(t *testing.T, policy ExpiryPolicy, origins []string) (*http.Client, string) {
+	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +233,9 @@ func startSBIWithExpiry(t *testing.T, policy ExpiryPolicy) (*http.Client, string
 	ctx, stop := context.WithCancel(context.Background())
 	log := slog.New(slog.DiscardHandler)
 	store := udsfcontext.NewExpiringStore(NewExpiryNotifier(log))
-	server := NewServer(listener.Addr().String(), processor.New(store), log, policy)
+	timers := udsfcontext.NewTimerStore(NewTimerNotifier(log))
+	timerService := NewTimerService(processor.NewTimerProcessor(timers), origins)
+	server := NewServer(listener.Addr().String(), processor.New(store), log, policy, timerService)
 	finished := make(chan error, 1)
 	go func() { finished <- server.serve(ctx, listener) }()
 	protocols := new(http.Protocols)
@@ -166,6 +245,7 @@ func startSBIWithExpiry(t *testing.T, policy ExpiryPolicy) (*http.Client, string
 		transport.CloseIdleConnections()
 		stop()
 		defer store.Close()
+		defer timers.Close()
 		if err := <-finished; err != nil {
 			t.Errorf("server shutdown: %v", err)
 		}

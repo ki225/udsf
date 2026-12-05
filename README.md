@@ -11,7 +11,7 @@ go build ./...
 go run ./cmd -config config/udsfcfg.yaml
 ```
 
-The config sets the SBI IPv4 bind address and port, plus the logging level. The bundled example uses `127.0.0.1:8000`. A Record request body can be up to 8 MiB including MIME framing. The server accepts an empty RecordMeta object or metadata containing tags. RecordMeta accepts an RFC 3339 expiry timestamp in `ttl` and an optional HTTP(S) `callbackReference`. Schema IDs return errors. GET uses ETag and Last-Modified validators. Conditional writes are evaluated atomically with the mutation. PUT and DELETE accept `get-previous=true` and return the old Record with 200 when one exists. NRF integration, authentication, timers and persistent storage are outside this version.
+The config sets the SBI IPv4 bind address and port, plus the logging level. The bundled example uses `127.0.0.1:8000`. A Record request body can be up to 8 MiB including MIME framing. The server accepts an empty RecordMeta object or metadata containing tags. RecordMeta accepts an RFC 3339 expiry timestamp in `ttl` and an optional HTTP(S) `callbackReference`. Schema IDs return errors. GET uses ETag and Last-Modified validators. Conditional writes are evaluated atomically with the mutation. PUT and DELETE accept `get-previous=true` and return the old Record with 200 when one exists. This standalone deployment uses local endpoint configuration and in-memory storage.
 
 ## Record expiry
 
@@ -38,6 +38,31 @@ curl --http2-prior-knowledge -i -X DELETE "$uri"
 | DELETE | 204 | 404 |
 
 `PUT` replaces the complete Record. A metadata-only PUT removes any existing blocks.
+
+## Timer API
+
+The independent `Nudsf_Timer` API follows TS 29.598 Release 17 §§5.3 and 6.2 and Annex A.3. Timers use `/nudsf-timer/v1/{realmId}/{storageId}/timers`. The first successful timer PUT creates the realm and storage in the standalone in-memory store.
+
+| Method | Resource | Successful response |
+| --- | --- | --- |
+| PUT | `/timers/{timerId}` | 201 on creation, 204 on replacement |
+| PATCH | `/timers/{timerId}` | 204 when all instructions apply, 200 with a report when an instruction is discarded |
+| GET | `/timers/{timerId}` | 200 with the Timer |
+| DELETE | `/timers/{timerId}` | 204 on stop |
+| GET or DELETE | `/timers?filter=...` or `/timers?expired-filter` | 200 with matching or stopped `timerIds`, 204 with no matches |
+
+PUT accepts JSON with an RFC 3339 `expires` timestamp and optional `metaTags`, `deleteAfter` in seconds, and `callbackReference`. PATCH uses `application/json-patch+json`. Collection `filter` takes a URL-encoded JSON comparison such as `{"op":"EQ","tag":"job","value":"cleanup"}`. Using both filters selects timers that satisfy both. Example with GNU date and curl:
+
+```sh
+collection=http://127.0.0.1:8000/nudsf-timer/v1/lab/amf-a/timers
+expires=$(date -u -d '+2 minutes' +%Y-%m-%dT%H:%M:%SZ)
+curl --http2-prior-knowledge -i -X PUT -H 'Content-Type: application/json' \
+  --data "{\"expires\":\"$expires\",\"metaTags\":{\"job\":[\"cleanup\"]},\"deleteAfter\":60}" "$collection/job-1"
+curl --http2-prior-knowledge -i --get \
+  --data-urlencode 'filter={"op":"EQ","tag":"job","value":"cleanup"}' "$collection"
+```
+
+For expiry notifications, configure `configuration.timer.callbackOrigins` to permit the callback's HTTP(S) origin. The callback receives an HTTP/2 POST with a JSON Timer containing `timerId` and no `callbackReference`, and acknowledges it with 204. Omitted or zero `deleteAfter` removes the timer at expiry. A positive value retains the expired timer for searches until that many seconds have elapsed. Timer state and notifications live in the process. Failed callback attempts are logged. [TS 29.598 §§5.3, 6.2 and Annex A.3](https://www.etsi.org/deliver/etsi_ts/129500_129599/129598/17.09.00_60/ts_129598v170900p.pdf)
 
 ## Verify
 

@@ -37,7 +37,7 @@ func (s *Server) putRecord(c *gin.Context) {
 		}
 		return
 	}
-	if err := s.expiry.validateCallback(record.Meta); err != nil {
+	if err := validateCallback(record.Meta.CallbackReference, s.expiry.CallbackOrigins); err != nil {
 		problem(c, http.StatusBadRequest, "", err.Error())
 		return
 	}
@@ -76,6 +76,9 @@ func (s *Server) getRecord(c *gin.Context) {
 	record, found := s.processor.GetRecord(key)
 	if !found {
 		recordNotFound(c)
+		return
+	}
+	if !acceptsResponse(c, recordContentType(recordBoundary(record.Revision))) {
 		return
 	}
 	setRecordValidators(c, record)
