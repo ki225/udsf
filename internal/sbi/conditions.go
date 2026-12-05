@@ -31,6 +31,7 @@ func parseRecordConditions(request *http.Request) (recordConditions, error) {
 	if err != nil {
 		return conditions, fmt.Errorf("invalid If-None-Match: %w", err)
 	}
+	// TS 29.598 clause 6.1.2.2.5: If-None-Match on PUT uses "*" to prevent overwrites.
 	if request.Method == http.MethodPut && len(conditions.noneMatch.values) != 0 {
 		return conditions, fmt.Errorf("If-None-Match on PUT must use *")
 	}
@@ -93,6 +94,7 @@ func (tags entityTags) matches(record context.Record, exists, weak bool) bool {
 	return false
 }
 
+// TS 29.598 clause 6.1.2.2.6: If-Match checks the current entity tag for conditional writes.
 func (c recordConditions) matchesCurrent(record context.Record, exists bool) bool {
 	if c.match.present() {
 		return c.match.matches(record, exists, false)
@@ -105,6 +107,7 @@ func (c recordConditions) allowMutation(record context.Record, exists bool) bool
 	return c.matchesCurrent(record, exists) && !c.noneMatch.matches(record, exists, true)
 }
 
+// TS 29.598 clause 6.1.2.2.8 and Annex A.2: A conditional Record GET may return HTTP 304.
 func (c recordConditions) readStatus(record context.Record) int {
 	if !c.matchesCurrent(record, true) {
 		return http.StatusPreconditionFailed
@@ -123,6 +126,7 @@ func recordETag(record context.Record) string {
 	return "\"" + record.Revision + "\""
 }
 
+// TS 29.598 clause 6.1.2.2.9: Send ETag and Last-Modified together.
 func setRecordValidators(c *gin.Context, record context.Record) {
 	c.Header("ETag", recordETag(record))
 	c.Header("Last-Modified", record.ModifiedAt.Format(http.TimeFormat))

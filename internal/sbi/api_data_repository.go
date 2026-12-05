@@ -163,6 +163,8 @@ func (s *Server) sendRecord(c *gin.Context, status int, record context.Record) {
 	c.Data(status, contentType, body)
 }
 
+// TS 29.598 clauses 6.1.3.3.3.2 and 6.1.3.3.3.3: On HTTP 412, include
+// the stored Record when get-previous requests it and a Record exists.
 func (s *Server) preconditionFailed(c *gin.Context, options recordOptions, result context.Mutation) {
 	if options.getPrevious && result.Existed {
 		s.sendRecord(c, http.StatusPreconditionFailed, result.Previous)
