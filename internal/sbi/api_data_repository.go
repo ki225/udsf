@@ -59,6 +59,8 @@ func (s *Server) putRecord(c *gin.Context) {
 			s.sendRecord(c, http.StatusOK, result.Previous)
 			return
 		}
+		// TS 29.598 clause 5.2.2.4.2: When policy caps the TTL on update,
+		// return HTTP 200 with the resulting Record.
 		if result.TTLAdjusted {
 			s.sendRecord(c, http.StatusOK, result.Current)
 			return
