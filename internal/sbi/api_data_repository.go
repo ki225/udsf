@@ -39,10 +39,14 @@ func (s *Server) putRecord(c *gin.Context) {
 		}
 		return
 	}
-	previous, existed := s.processor.PutRecord(key, record)
-	if existed {
+	result := s.processor.PutRecord(key, record, options.conditions.allowMutation)
+	if !result.Applied {
+		s.preconditionFailed(c, options, result)
+		return
+	}
+	if result.Existed {
 		if options.getPrevious {
-			s.sendRecord(c, http.StatusOK, previous)
+			s.sendRecord(c, http.StatusOK, result.Previous)
 			return
 		}
 		c.Status(http.StatusNoContent)
@@ -50,17 +54,22 @@ func (s *Server) putRecord(c *gin.Context) {
 	}
 	location := url.URL{Scheme: "http", Host: c.Request.Host, Path: c.Request.URL.Path, RawPath: c.Request.URL.RawPath}
 	c.Header("Location", location.String())
-	s.sendRecord(c, http.StatusCreated, record)
+	s.sendRecord(c, http.StatusCreated, result.Current)
 }
 
 func (s *Server) getRecord(c *gin.Context) {
-	key, _, ok := recordRequest(c)
+	key, options, ok := recordRequest(c)
 	if !ok {
 		return
 	}
 	record, found := s.processor.GetRecord(key)
 	if !found {
 		recordNotFound(c)
+		return
+	}
+	setRecordValidators(c, record)
+	if status := options.conditions.readStatus(record); status != http.StatusOK {
+		c.Status(status)
 		return
 	}
 	s.sendRecord(c, http.StatusOK, record)
@@ -73,13 +82,17 @@ func (s *Server) deleteRecord(c *gin.Context) {
 	if !ok {
 		return
 	}
-	previous, existed := s.processor.DeleteRecord(key)
-	if !existed {
+	result := s.processor.DeleteRecord(key, options.conditions.allowMutation)
+	if !result.Existed {
 		recordNotFound(c)
 		return
 	}
+	if !result.Applied {
+		s.preconditionFailed(c, options, result)
+		return
+	}
 	if options.getPrevious {
-		s.sendRecord(c, http.StatusOK, previous)
+		s.sendRecord(c, http.StatusOK, result.Previous)
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -87,6 +100,7 @@ func (s *Server) deleteRecord(c *gin.Context) {
 
 type recordOptions struct {
 	getPrevious bool
+	conditions  recordConditions
 }
 
 func recordRequest(c *gin.Context) (context.RecordKey, recordOptions, bool) {
@@ -103,7 +117,12 @@ func recordRequest(c *gin.Context) (context.RecordKey, recordOptions, bool) {
 		}
 		options.getPrevious = values[0] == "true"
 	}
-	for _, field := range []string{"If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "If-Range", "Range"} {
+	options.conditions, err = parseRecordConditions(c.Request)
+	if err != nil {
+		problem(c, http.StatusBadRequest, "", err.Error())
+		return context.RecordKey{}, options, false
+	}
+	for _, field := range []string{"If-Range", "Range"} {
 		if len(c.Request.Header.Values(field)) != 0 {
 			problem(c, http.StatusBadRequest, "", "unsupported request header: "+field)
 			return context.RecordKey{}, options, false
@@ -142,6 +161,16 @@ func (s *Server) sendRecord(c *gin.Context, status int, record context.Record) {
 		return
 	}
 	c.Data(status, contentType, body)
+}
+
+// TS 29.598 clauses 6.1.3.3.3.2 and 6.1.3.3.3.3: On HTTP 412, include
+// the stored Record when get-previous requests it and a Record exists.
+func (s *Server) preconditionFailed(c *gin.Context, options recordOptions, result context.Mutation) {
+	if options.getPrevious && result.Existed {
+		s.sendRecord(c, http.StatusPreconditionFailed, result.Previous)
+		return
+	}
+	c.Status(http.StatusPreconditionFailed)
 }
 
 func recordNotFound(c *gin.Context) {

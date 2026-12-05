@@ -129,6 +129,12 @@ func readPart(part *multipart.Part) ([]byte, error) {
 func encodeRecord(record context.Record) ([]byte, string, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
+	// TS 29.598 clause 6.1.2.2.4: ETag is a strong validator. Keep the MIME boundary stable per revision.
+	if record.Revision != "" {
+		if err := writer.SetBoundary("udsf-" + record.Revision); err != nil {
+			return nil, "", err
+		}
+	}
 	meta, err := json.Marshal(record.Meta)
 	if err != nil {
 		return nil, "", err
