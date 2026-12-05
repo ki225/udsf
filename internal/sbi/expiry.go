@@ -52,6 +52,8 @@ func NewExpiryNotifier(log *slog.Logger) func(context.Record) {
 	}
 }
 
+// TS 29.598 clause 6.1.5.2.3.1: POST the expired RecordBody to callbackReference.
+// The consumer acknowledges the notification with HTTP 204.
 func sendExpiryNotification(client *http.Client, record context.Record) error {
 	body, contentType, err := encodeRecord(record)
 	if err != nil {
@@ -62,6 +64,7 @@ func sendExpiryNotification(client *http.Client, record context.Record) error {
 		return errors.New("could not construct callback request")
 	}
 	request.Header.Set("Content-Type", contentType)
+	// TS 29.598 clause 6.1.2.2.10: Content-Location identifies the expired Record.
 	request.Header.Set("Content-Location", record.Location)
 	response, err := client.Do(request)
 	if err != nil {

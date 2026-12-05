@@ -65,6 +65,8 @@ func (s *Store) PutWithExpiryPolicy(key RecordKey, record Record, condition Reco
 	if maxTTL > 0 && record.Meta.TTL != nil {
 		maximum := now.Add(maxTTL)
 		if record.Meta.TTL.After(maximum) {
+			// TS 29.598 clauses 6.1.3.3.3.2 and 6.1.7.3: Reject an existing-Record
+			// update requesting get-previous if operator policy changes the TTL.
 			if getPrevious && exists {
 				result.TTLRejected = true
 				return result
@@ -120,6 +122,8 @@ func (s *Store) Delete(key RecordKey, condition RecordCondition) Mutation {
 	return result
 }
 
+// TS 29.598 clauses 6.1.6.2.3 and 6.1.5.2.1: Delete the Record at expiry
+// and notify the consumer if its metadata provides a callbackReference.
 func (s *Store) liveRecordLocked(key RecordKey, now time.Time) (Record, bool) {
 	record, exists := s.records[key]
 	if !exists || record.Meta.TTL == nil || now.Before(*record.Meta.TTL) {
