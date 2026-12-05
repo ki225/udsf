@@ -49,7 +49,7 @@ func TestRecordOverH2C(t *testing.T) {
 	request(t, client, http.MethodPut, path, emptyType, empty, http.Header{"If-Match": {"\"stale\""}}, 412)
 	request(t, client, http.MethodDelete, path+"?get-previous=invalid", "", nil, nil, 400)
 	request(t, client, http.MethodPut, path, emptyType,
-		bytes.Replace(empty, []byte("{}"), []byte(`{"ttl":"2030-01-01T00:00:00Z"}`), 1), nil, 400)
+		bytes.Replace(empty, []byte("{}"), []byte(`{"ttl":"invalid"}`), 1), nil, 400)
 	request(t, client, http.MethodPut, path, contentType, bytes.Repeat([]byte("x"), maxRecordBody+1), nil, 413)
 	checkRecord(t, request(t, client, http.MethodGet, path, "", nil, nil, 200), sample)
 
@@ -128,12 +128,19 @@ func TestConditionalRecordOverH2C(t *testing.T) {
 
 func startSBI(t *testing.T) (*http.Client, string) {
 	t.Helper()
+	return startSBIWithExpiry(t, ExpiryPolicy{})
+}
+
+func startSBIWithExpiry(t *testing.T, policy ExpiryPolicy) (*http.Client, string) {
+	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	server := NewServer(listener.Addr().String(), processor.New(udsfcontext.NewStore()), slog.New(slog.DiscardHandler))
+	log := slog.New(slog.DiscardHandler)
+	store := udsfcontext.NewExpiringStore(NewExpiryNotifier(log))
+	server := NewServer(listener.Addr().String(), processor.New(store), log, policy)
 	finished := make(chan error, 1)
 	go func() { finished <- server.serve(ctx, listener) }()
 	protocols := new(http.Protocols)
@@ -142,6 +149,7 @@ func startSBI(t *testing.T) (*http.Client, string) {
 	t.Cleanup(func() {
 		transport.CloseIdleConnections()
 		stop()
+		defer store.Close()
 		if err := <-finished; err != nil {
 			t.Errorf("server shutdown: %v", err)
 		}

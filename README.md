@@ -11,7 +11,11 @@ go build ./...
 go run ./cmd -config config/udsfcfg.yaml
 ```
 
-The config sets the SBI IPv4 bind address and port, plus the logging level. The bundled example uses `127.0.0.1:8000`. A Record request body can be up to 8 MiB including MIME framing. The server accepts an empty RecordMeta object or metadata containing tags. Expiry, callbacks and schema IDs return errors. GET uses ETag and Last-Modified validators. Conditional writes are evaluated atomically with the mutation. PUT and DELETE accept `get-previous=true` and return the old Record with 200 when one exists. NRF integration, authentication, timers and persistent storage are outside this version.
+The config sets the SBI IPv4 bind address and port, plus the logging level. The bundled example uses `127.0.0.1:8000`. A Record request body can be up to 8 MiB including MIME framing. The server accepts an empty RecordMeta object or metadata containing tags. RecordMeta accepts an RFC 3339 expiry timestamp in `ttl` and an optional HTTP(S) `callbackReference`. Schema IDs return errors. GET uses ETag and Last-Modified validators. Conditional writes are evaluated atomically with the mutation. PUT and DELETE accept `get-previous=true` and return the old Record with 200 when one exists. NRF integration, authentication, timers and persistent storage are outside this version.
+
+## Record expiry
+
+Add the optional `configuration.recordExpiry` section. Set `maxTTL` to a Go duration string such as `"10m"` to cap TTLs. A zero or omitted limit leaves TTL uncapped. Use `callbackOrigins` to list permitted HTTP(S) origins such as `http://127.0.0.1:9000`. An omitted list permits expiry without callbacks. HTTP origins must accept h2c. The callback receives a multipart Record and a Content-Location header. The in-memory service logs notification failures and does not persist notifications for retry.
 
 ## Try the API
 

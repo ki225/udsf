@@ -27,10 +27,13 @@ func TestReadConfig(t *testing.T) {
 		{"invalid address", "127.0.0.1", "::1", "must be an IPv4 address"},
 		{"invalid port", "port: 8000", "port: 65536", "between 1 and 65535"},
 		{"missing logger toggle", "  enable: true\n", "", "logger.enable must be set"},
+		{"negative maximum TTL", "    port: 8000", "    port: 8000\n  recordExpiry:\n    maxTTL: -1s", "zero or positive"},
+		{"callback origin with path", "    port: 8000", "    port: 8000\n  recordExpiry:\n    callbackOrigins: ['http://127.0.0.1:9000/callback']", "origins without paths"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "udsfcfg.yaml")
-			data := strings.Replace(string(sample), test.old, test.replacement, 1)
+			normalized := strings.ReplaceAll(string(sample), "\r\n", "\n")
+			data := strings.Replace(normalized, test.old, test.replacement, 1)
 			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 				t.Fatal(err)
 			}
